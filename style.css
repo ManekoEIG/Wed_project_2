@@ -517,6 +517,12 @@ button, input, select { font: inherit; color: inherit; }
 
 .hint:empty { display: none; }
 
+.task--new { animation: slide-in .35s cubic-bezier(.2, .8, .2, 1); }
+
+@keyframes slide-in {
+  from { opacity: 0; transform: translateX(-24px); }
+}
+
 /* ---------- Пустой список ---------- */
 .empty {
   display: grid;
@@ -554,6 +560,18 @@ button, input, select { font: inherit; color: inherit; }
   margin: 0 auto;
   padding: 18px var(--pad) 24px;
 }
+
+.link-button {
+  padding: 4px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.link-button:hover { color: var(--red); }
 
 /* ---------- Уведомление ---------- */
 .toast {

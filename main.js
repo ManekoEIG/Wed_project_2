@@ -92,6 +92,12 @@ function parseISO(iso) {
   return new Date(y, m - 1, d);
 }
 
+function addDays(days) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return toISO(d);
+}
+
 function describeDate(iso, done) {
   if (!iso) return { text: 'Без срока', state: 'none' };
 
@@ -176,16 +182,31 @@ function saveUI() {
   }
 }
 
+// Примеры при самом первом открытии, чтобы сразу было видно, как всё работает
+function demoTasks() {
+  return [
+    makeTask('Сдать лабораторную To-Do List', addDays(3)),
+    makeTask('Залить проект на GitHub Pages', addDays(1)),
+    makeTask('Разобраться с Drag and Drop API', addDays(-1)),
+    makeTask('Собрать вёрстку магазина', addDays(-4), true),
+  ];
+}
+
 /* =========================================================
    Состояние
    ========================================================= */
 
-let tasks = loadTasks() || [];
+let tasks = loadTasks();
+if (tasks === null) {
+  tasks = demoTasks();
+  saveTasks();
+}
 
 const ui = loadUI();
 let query = '';
 let editingId = null;
 let pendingFocus = null; // { id, selector } — куда вернуть фокус после перерисовки
+let justAddedId = null;
 let refs = null; // ссылки на элементы, заполняются в buildLayout()
 
 /* =========================================================
@@ -297,6 +318,8 @@ function buildLayout() {
   /* ---------- Подвал ---------- */
   const footerText = 'Задачи сохраняются в этом браузере.';
   const footerInner = el('div', { className: 'app-footer__inner' }, el('p', { text: footerText }));
+  const clearDoneButton = el('button', { className: 'link-button', text: 'Удалить выполненные', attrs: { type: 'button' } });
+  footerInner.append(clearDoneButton);
   const footer = el('footer', { className: 'app-footer' }, footerInner);
 
   const toast = el('div', { className: 'toast', attrs: { role: 'status', 'aria-live': 'polite' } });
@@ -316,6 +339,7 @@ function buildLayout() {
     filterButtons,
     searchInput,
     hint,
+    clearDoneButton,
   };
 }
 
@@ -362,6 +386,7 @@ function createTaskItem(task) {
   if (task.done) classes.push('task--done');
   if (isEditing) classes.push('task--editing');
   if (info.state === 'overdue') classes.push('task--overdue');
+  if (task.id === justAddedId) classes.push('task--new');
 
   const item = el('li', { className: classes.join(' '), dataset: { id: task.id } });
   item.draggable = !isEditing;
@@ -532,11 +557,13 @@ function renderHeader() {
     button.querySelector('.segmented__count').textContent = counts[filter];
   });
 
+  refs.clearDoneButton.hidden = done === 0;
 }
 
 function render() {
   const visible = getVisibleTasks();
   refs.list.replaceChildren(...visible.map(createTaskItem));
+  justAddedId = null;
 
   renderEmptyState(visible.length);
   renderHeader();
@@ -563,6 +590,7 @@ function render() {
 function addTask(title, date) {
   const task = makeTask(title, date);
   tasks.unshift(task);
+  justAddedId = task.id;
 
   // Чтобы новая задача не пропала из вида
   if (ui.filter === 'done') ui.filter = 'all';
@@ -615,6 +643,23 @@ function deleteTask(id) {
       tasks.splice(Math.min(index, tasks.length), 0, removed);
       saveTasks();
       pendingFocus = { id: removed.id, selector: '[data-action="delete"]' };
+      render();
+    },
+  });
+}
+
+function clearDone() {
+  const doneCount = tasks.filter((t) => t.done).length;
+  if (!doneCount) return;
+  const snapshot = tasks.slice();
+  tasks = tasks.filter((t) => !t.done);
+  saveTasks();
+  render();
+  showToast(`Удалено выполненных: ${doneCount}`, {
+    label: 'Отменить',
+    run: () => {
+      tasks = snapshot;
+      saveTasks();
       render();
     },
   });
@@ -885,6 +930,16 @@ function setupEvents() {
     ui.sort = refs.sortSelect.value;
     saveUI();
     render();
+  });
+
+  refs.clearDoneButton.addEventListener('click', clearDone);
+
+  // Синхронизация между вкладками
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY) {
+      tasks = loadTasks() || [];
+      render();
+    }
   });
 
   setupDragAndDrop();
