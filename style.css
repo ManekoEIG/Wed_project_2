@@ -481,6 +481,42 @@ button, input, select { font: inherit; color: inherit; }
   gap: 10px;
 }
 
+/* Перетаскивание */
+.task:not(.task--editing) { padding-left: 4px; }
+
+.task--dragging {
+  opacity: .35;
+  outline: 2px dashed var(--carbon);
+  outline-offset: -2px;
+}
+
+.task__handle {
+  width: 30px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #b9b9bf;
+  cursor: grab;
+  touch-action: none;
+}
+
+.task__handle .icon { stroke-width: 3.4; }
+.task__handle:hover { color: var(--carbon); }
+.task__handle:active { cursor: grabbing; }
+
+.hint {
+  margin-top: 14px;
+  color: var(--soft);
+  font-size: .85rem;
+  text-align: center;
+}
+
+.hint:empty { display: none; }
+
 /* ---------- Пустой список ---------- */
 .empty {
   display: grid;

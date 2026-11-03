@@ -46,6 +46,7 @@ function el(tag, props = {}, ...children) {
 }
 
 const ICONS = {
+  grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
   edit: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   check: 'M5 12.5l4.5 4.5L19 7',
@@ -285,11 +286,13 @@ function buildLayout() {
   /* ---------- Список ---------- */
   const list = el('ul', { className: 'task-list', attrs: { id: 'task-list', 'aria-labelledby': 'list-title' } });
   const empty = el('div', { className: 'empty', attrs: { hidden: true } });
+  const hint = el('p', { className: 'hint' });
 
   const listSection = el('section', { className: 'tasks' },
     el('h2', { className: 'visually-hidden', text: 'Список задач', attrs: { id: 'list-title' } }),
     list,
     empty);
+  listSection.append(hint);
 
   /* ---------- Подвал ---------- */
   const footerText = 'Задачи сохраняются в этом браузере.';
@@ -312,6 +315,7 @@ function buildLayout() {
     sortSelect,
     filterButtons,
     searchInput,
+    hint,
   };
 }
 
@@ -360,11 +364,21 @@ function createTaskItem(task) {
   if (info.state === 'overdue') classes.push('task--overdue');
 
   const item = el('li', { className: classes.join(' '), dataset: { id: task.id } });
+  item.draggable = !isEditing;
 
   if (isEditing) {
     item.append(createEditForm(task));
     return item;
   }
+
+  const handle = el('button', {
+    className: 'task__handle',
+    attrs: {
+      type: 'button',
+      title: 'Перетащите, чтобы изменить порядок',
+      'aria-label': `Переместить «${task.title}». Стрелки вверх и вниз меняют порядок`,
+    },
+  }, icon('grip'));
 
   const checkbox = el('input', {
     className: 'task__checkbox',
@@ -400,6 +414,7 @@ function createTaskItem(task) {
     dataset: { action: 'delete' },
   }, icon('trash')));
 
+  item.append(handle);
   item.append(check);
   item.append(body, actions);
   return item;
@@ -526,6 +541,10 @@ function render() {
   renderEmptyState(visible.length);
   renderHeader();
 
+  refs.hint.textContent = visible.length > 1
+    ? 'Порядок меняется перетаскиванием задачи. На телефоне тяните за значок слева, с клавиатуры — стрелками на нём.'
+    : '';
+
   if (pendingFocus) {
     const { id, selector } = pendingFocus;
     pendingFocus = null;
@@ -620,6 +639,142 @@ function resetView() {
   saveUI();
   render();
   refs.searchInput.focus();
+}
+
+/* =========================================================
+   Изменение порядка
+   ========================================================= */
+
+// Применяет новый порядок видимых задач к общему списку.
+// Скрытые фильтром или поиском задачи остаются на своих местах.
+function commitOrder(newVisibleOrder) {
+  const base = ui.sort === 'manual' ? tasks : [...tasks].sort(compareByDate(ui.sort));
+  const visibleSet = new Set(newVisibleOrder);
+  const queue = newVisibleOrder.map((id) => tasks.find((t) => t.id === id));
+
+  tasks = base.map((task) => (visibleSet.has(task.id) ? queue.shift() : task));
+
+  if (ui.sort !== 'manual') {
+    ui.sort = 'manual';
+    refs.sortSelect.value = 'manual';
+    saveUI();
+    showToast('Порядок задан вручную, сортировка по дате выключена');
+  }
+
+  saveTasks();
+  render();
+}
+
+function finishReorder(dropped, before) {
+  const after = visibleIds();
+  const changed = after.some((id, i) => id !== before[i]);
+  if (dropped && changed) commitOrder(after);
+  else render(); // вернуть элементы на место, если бросили мимо списка
+}
+
+// Ставит перетаскиваемую задачу перед той, над серединой которой находится курсор
+function placeDragged(item, clientY) {
+  const others = [...refs.list.querySelectorAll('.task:not(.task--dragging)')];
+  const next = others.find((other) => {
+    const box = other.getBoundingClientRect();
+    return clientY < box.top + box.height / 2;
+  });
+
+  if (next) {
+    if (next !== item.nextElementSibling) refs.list.insertBefore(item, next);
+  } else if (refs.list.lastElementChild !== item) {
+    refs.list.append(item);
+  }
+}
+
+function setupDragAndDrop() {
+  const { list } = refs;
+  let drag = null;
+
+  /* --- Мышь: HTML Drag and Drop API --- */
+  list.addEventListener('dragstart', (event) => {
+    const item = event.target.closest?.('.task');
+    if (!item || item.classList.contains('task--editing')) return;
+
+    drag = { item, before: visibleIds(), dropped: false };
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', item.dataset.id);
+    requestAnimationFrame(() => item.classList.add('task--dragging'));
+  });
+
+  list.addEventListener('dragover', (event) => {
+    if (!drag) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    placeDragged(drag.item, event.clientY);
+  });
+
+  list.addEventListener('drop', (event) => {
+    if (!drag) return;
+    event.preventDefault();
+    drag.dropped = true;
+  });
+
+  list.addEventListener('dragend', () => {
+    if (!drag) return;
+    const { item, before, dropped } = drag;
+    drag = null;
+    item.classList.remove('task--dragging');
+    finishReorder(dropped, before);
+  });
+
+  /* --- Палец и стилус: Pointer Events за значок слева --- */
+  list.addEventListener('pointerdown', (event) => {
+    const handle = event.target.closest('.task__handle');
+    if (!handle || event.pointerType === 'mouse') return;
+
+    event.preventDefault();
+    const item = handle.closest('.task');
+    const before = visibleIds();
+    const { pointerId } = event;
+    item.classList.add('task--dragging');
+
+    // Слушаем весь документ: при перестановке элемента в DOM
+    // браузер сбрасывает захват указателя на самом значке
+    const onMove = (moveEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      moveEvent.preventDefault();
+      placeDragged(item, moveEvent.clientY);
+      // Прокрутка страницы, когда палец у края экрана
+      if (moveEvent.clientY < 70) window.scrollBy(0, -12);
+      else if (moveEvent.clientY > window.innerHeight - 70) window.scrollBy(0, 12);
+    };
+
+    const onEnd = (endEvent) => {
+      if (endEvent.pointerId !== pointerId) return;
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onEnd);
+      document.removeEventListener('pointercancel', onEnd);
+      item.classList.remove('task--dragging');
+      finishReorder(endEvent.type === 'pointerup', before);
+    };
+
+    document.addEventListener('pointermove', onMove, { passive: false });
+    document.addEventListener('pointerup', onEnd);
+    document.addEventListener('pointercancel', onEnd);
+  });
+
+  /* --- Клавиатура: стрелки на значке --- */
+  list.addEventListener('keydown', (event) => {
+    const handle = event.target.closest('.task__handle');
+    if (!handle || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+
+    event.preventDefault();
+    const ids = visibleIds();
+    const id = handle.closest('.task').dataset.id;
+    const from = ids.indexOf(id);
+    const to = event.key === 'ArrowUp' ? from - 1 : from + 1;
+    if (to < 0 || to >= ids.length) return;
+
+    [ids[from], ids[to]] = [ids[to], ids[from]];
+    pendingFocus = { id, selector: '.task__handle' };
+    commitOrder(ids);
+  });
 }
 
 /* =========================================================
@@ -732,6 +887,7 @@ function setupEvents() {
     render();
   });
 
+  setupDragAndDrop();
 }
 
 /* =========================================================
